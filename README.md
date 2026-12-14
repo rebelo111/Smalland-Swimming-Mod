@@ -18,12 +18,11 @@ HOTKEYS
   F9             turn the mod on/off
   Space          (while floating) hop up out of the water
   Ctrl+Shift+W   write a water/stamina report to ue4ss\UE4SS.log
-  (Chosen so they don't clash with SmallandNameDumper F6/F7 or
-   SmallandRandomizer F8 / Ctrl+Shift+R/D/T.)
+ 
 
-INSTALL (UE4SS is already set up in your game)
+INSTALL (assuming UE4SS is already set up in your game)
   1. Copy this whole "SmallandFloatSwim" folder into
-       D:\SteamLibrary\steamapps\common\SMALLAND\SMALLAND\Binaries\Win64\ue4ss\Mods
+       \SteamLibrary\steamapps\common\SMALLAND\SMALLAND\Binaries\Win64\ue4ss\Mods
   2. It contains enabled.txt, so UE4SS starts it automatically.
   3. Start the game. UE4SS.log should show:
        [SmallandFloatSwim] Loaded v4. ...
