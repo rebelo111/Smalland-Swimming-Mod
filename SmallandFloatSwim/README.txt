@@ -1,63 +1,65 @@
-SmallandFloatSwim v4 - a UE4SS Lua mod for Smalland: Survive the Wilds
+SmallandFloatSwim v5 - a UE4SS Lua mod for Smalland: Survive the Wilds
 =====================================================================
 
 WHAT IT DOES
-  * When you get deep enough in water that the game would start drowning you,
-    you float up with your head at the surface and stay there, keeping the
-    game's swimming animation. You can swim around freely.
-  * Stamina (Energy) never runs out while you're in water.
-  * Removes the game's deep-water drowning effects from your character.
-  * Getting out: swim into the shore. On a sloping beach you start walking as
-    soon as the bottom comes up under your feet; at a steeper bank you climb
-    up onto it (up to 3 m). Or press Space to hop out.
+  * Deep water: you float up with your head at the surface and stay there,
+    with the game's swimming animation. Swim around freely.
+  * Diving: hold Left Ctrl to dive, hold Space to swim up. Let go and you
+    float back up to the surface.
+  * No drowning, no stamina drain, unlimited stamina in water.
+  * No screen shake in water (the game's drowning camera shake is stopped).
+  * Animals don't die in water any more.
+  * Getting out: swim into the shore. On a sloping beach you walk out as soon
+    as the bottom comes up under your feet; at a steeper bank you climb up
+    onto it (up to 3 m). Or press Space at the surface to hop out.
 
-HOTKEYS
-  F9             turn the mod on/off
-  Space          (while floating) hop up out of the water
-  Ctrl+Shift+W   write a water/stamina report to ue4ss\UE4SS.log
-  (Chosen so they don't clash with SmallandNameDumper F6/F7 or
-   SmallandRandomizer F8 / Ctrl+Shift+R/D/T.)
+CONTROLS
+  Left Ctrl (hold)   dive
+  Space (hold)       swim up; at the surface: hop out of the water
+  F9                 turn the mod on/off
+  Ctrl+Shift+W       write a water report to ue4ss\UE4SS.log
 
-INSTALL (UE4SS is already set up in your game)
+INSTALL (assuming UE4SS is already set up in your game)
   1. Copy this whole "SmallandFloatSwim" folder into
-       D:\SteamLibrary\steamapps\common\SMALLAND\SMALLAND\Binaries\Win64\ue4ss\Mods
+       \SteamLibrary\steamapps\common\SMALLAND\SMALLAND\Binaries\Win64\ue4ss\Mods
   2. It contains enabled.txt, so UE4SS starts it automatically.
   3. Start the game. UE4SS.log should show:
-       [SmallandFloatSwim] Loaded v4. ...
+       [SmallandFloatSwim] Loaded v5. ...
 
 SETTINGS (top of Scripts\main.lua)
-  RiseSpeed               how fast you float up (cm/s)
-  FloatBelowLine          how far under the "fully under" line you float (cm).
-                          Smaller = head higher. Keep it above 0 or the swim
-                          animation switches off.
-  SettleStrength          how firmly you're held at the surface (lower =
-                          smoother, higher = snappier)
-  SwimSpeedMultiplier     surface swim speed vs. walking speed
-  ClimbOutSpeed           how fast you climb onto a bank (cm/s)
-  MaxClimbHeight          tallest bank you can climb (cm above your feet)
-  ShoreCheckDistance      how far ahead it looks for ground (cm)
-  HopSpeed                upward speed of the Space hop
+  DiveKey / SwimUpKey     keys for diving / swimming up (Unreal key names,
+                          e.g. "LeftControl", "C", "LeftShift", "SpaceBar")
+  DiveSpeed / SwimUpSpeed how fast you dive / swim up (cm/s)
+  RiseSpeed               how fast you float back up (cm/s)
+  FloatBelowLine          how far under the "fully under" line you float (cm);
+                          smaller = head higher (keep above 0 for the swim
+                          animation)
+  SettleStrength          how firmly you're held at the surface
+  SwimSpeedMultiplier     swim speed vs. walking speed
+  IgnoreRootMotionInWater stops the drowning animation dragging you down
+  StopDrownShake          stop the game's drowning camera shake in water
+  StopAllShakesInWater    stop every camera shake while in water
+  AnimalsSurviveWater     animals don't die in water
+  ClimbOutSpeed, MaxClimbHeight, ShoreCheckDistance, HopSpeed   getting out
   InfiniteStaminaEverywhere   true = unlimited stamina on land too
-  RemoveDrowningEffects   false = keep the game's drowning (floats higher,
-                          no swim animation)
+  Debug                   logs what the mod does in water to UE4SS.log
 
 HOW IT WORKS (from the game files)
-  The player's WaterSubmersionComp sets a water level (None/Low/Medium/Full).
-  At Full it applies GE_Water_Full, GE_Drown_StaminaDrain (-10 Energy every
-  0.3 s) and GE_TryApplyDrowning (at 0 Energy: Weakness +30/s and a 999-damage
-  drown tick every 5 s). The player's animation blueprint plays the swim
-  animation at "Full". This mod clears the Full effect list, keeps Energy at
-  MaxEnergy in water, and floats you just inside the Full line (head at the
-  surface) so the swim animation stays on. Near the shore it line-traces for
-  ground under and ahead of you and lets you walk or climb out.
+  Every character (player and animals) has a WaterSubmersionComp that sets a
+  water level (None/Low/Medium/Full) and applies the gameplay effects for
+  that level. At Full the player gets GE_Water_Full, GE_Drown_StaminaDrain
+  and GE_TryApplyDrowning (Weakness, then 999 damage every 5 s); the game
+  also plays its drowning/swim animation and the BP_CS_Drown camera shake.
+  This mod clears the deadly effects, floats you just inside the Full line
+  (swim animation on), ignores the animation's root motion so it can't drag
+  you down, stops the drown shake, and handles diving/surfacing itself.
+  For animals it removes the deadly effects and raises their depth limits so
+  they never count as "fully under".
 
 NOTES
-  * Single-player or as the host. On someone else's server the game's own
-    rules win and you may rubber-band.
-  * When you first surface, the swim animation may flicker for a moment while
-    the mod finds the water line.
-  * If something doesn't work, press Ctrl+Shift+W in water and send the
-    report lines from UE4SS.log.
+  * Single-player or as the host.
+  * If something's off, play a bit in water, press Ctrl+Shift+W, and send the
+    [SmallandFloatSwim] lines from UE4SS.log.
 
 UNINSTALL
   Delete the SmallandFloatSwim folder (or the enabled.txt inside it).

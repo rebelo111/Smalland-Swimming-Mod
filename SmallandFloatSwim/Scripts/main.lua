@@ -1,68 +1,77 @@
 --[[
-  SmallandFloatSwim  (UE4SS Lua mod for Smalland: Survive the Wilds)  v3
+  SmallandFloatSwim  (UE4SS Lua mod for Smalland: Survive the Wilds)  v5
 
   What it does
-    * When you get deep enough in water that the game would start drowning you,
-      your character floats up with the head at the surface and stays there,
-      keeping the game's swimming animation. You can swim around freely.
-    * Stamina (the game's "Energy" stat) never runs out while you're in water.
-    * Removes the game's deep-water effects (stamina drain, drowning, the
-      999-damage drown tick) from your character.
-    * Getting out: swim into the shore and keep pushing. If there's ground ahead
-      you climb up onto it; on a sloping beach you start walking once the
-      bottom comes up under your feet. Space hops you out of the water.
+    * Deep water: you float up with your head at the surface and stay there,
+      keeping the game's swimming animation. Swim around freely.
+    * Diving: hold Left Ctrl to dive, hold Space to swim up. Let go and you
+      float back up to the surface. Space at the surface hops you out.
+    * No drowning, no stamina drain, unlimited stamina in water.
+    * No screen shake in water (the game's drowning camera shake is stopped).
+    * Animals no longer die in water: their water components get the deadly
+      effects removed and never count as "fully under".
+    * Getting out: swim into the shore. On a sloping beach you walk out as
+      soon as the bottom comes up under your feet; at a steeper bank you climb
+      up onto it. Or press Space at the surface to hop out.
 
   How the game's water works (read from the game files with FModel + the exe):
-    BP_BaseCharacter has a WaterSubmersionComp (SLActorWaterSubmersionComp).
-    It sets CurrentDepth to None / Low / Medium / Full and applies the
-    gameplay effects listed in WaterEffects_Low / _Medium / _Full.
-    The player's animation blueprint listens for those level changes and plays
-    the swimming animation at "Full". WaterEffects_Full also holds the stamina
-    drain and drowning, so this mod empties that list and floats you just
-    inside the "Full" line: swim animation, no drowning.
+    Every character (player and animals, SLBaseCharacter) has a
+    WaterSubmersionComp (SLActorWaterSubmersionComp). It sets CurrentDepth to
+    None / Low / Medium / Full and applies the gameplay effects in
+    WaterEffects_Low / _Medium / _Full. For the player, Full = GE_Water_Full +
+    GE_Drown_StaminaDrain + GE_TryApplyDrowning (Weakness, then GE_Drown: 999
+    damage every 5 s). At Full the game also plays its drowning/swim animation
+    and the BP_CS_Drown camera shake.
 
-  Hotkeys (picked so they don't clash with SmallandNameDumper F6/F7 or
-  SmallandRandomizer F8 / Ctrl+Shift+R/D/T):
-    F9               turn the mod on/off
-    Space            (while floating) hop up out of the water
-    Ctrl+Shift+W     write a water/stamina report to UE4SS.log
+  Hotkeys / controls:
+    Left Ctrl (hold)   dive
+    Space (hold)       swim up; at the surface: hop out of the water
+    F9                 turn the mod on/off
+    Ctrl+Shift+W       write a water report to UE4SS.log
 ]]
 
 local Config = {
     Enabled = true,
 
-    -- Float to the surface instead of sinking.
+    -- Floating -----------------------------------------------------------
     Float = true,
-    -- How fast you rise to the surface (cm/s).
-    RiseSpeed = 250.0,
-    -- How far below the "fully under" line to float (cm). Small = head higher.
-    -- Staying just under that line keeps the game's swimming animation.
-    FloatBelowLine = 25.0,
-    -- How gently you settle at the surface (higher = snappier, lower = smoother).
-    SettleStrength = 3.0,
-    -- Swim speed on the surface, as a multiple of your walking speed.
-    SwimSpeedMultiplier = 0.6,
+    RiseSpeed = 250.0,        -- how fast you float back up (cm/s)
+    FloatBelowLine = 25.0,    -- how far under the "fully under" line you float (cm)
+    SettleStrength = 3.0,     -- how firmly you're held at the surface
+    SwimSpeedMultiplier = 0.6,-- surface swim speed vs. walking speed
+    -- Ignore animation-driven movement while floating (the drowning animation
+    -- otherwise drags you down).
+    IgnoreRootMotionInWater = true,
 
-    -- Getting out at the shore.
-    ClimbOutSpeed = 350.0,     -- cm/s upward while climbing onto a bank
-    MaxClimbHeight = 300.0,    -- highest bank (cm above your feet) you can climb
-    ShoreCheckDistance = 60.0, -- how far ahead (cm, past your body) to look for ground
-    LandGrace = 1.5,           -- seconds after getting out before floating can start again
-    -- Press Space while floating to hop up out of the water.
+    -- Diving ---------------------------------------------------------------
+    DiveKey = "LeftControl",  -- Unreal key name; e.g. "C", "LeftShift", "Q"
+    SwimUpKey = "SpaceBar",
+    DiveSpeed = 250.0,        -- cm/s down while holding the dive key
+    SwimUpSpeed = 350.0,      -- cm/s up while holding the swim-up key underwater
+
+    -- Getting out ------------------------------------------------------------
+    ClimbOutSpeed = 350.0,
+    MaxClimbHeight = 300.0,
+    ShoreCheckDistance = 60.0,
+    LandGrace = 1.5,
     HopSpeed = 700.0,
 
-    -- Keep stamina full while you're in water.
+    -- Stamina / drowning -------------------------------------------------------
     InfiniteStaminaInWater = true,
-    -- Also keep stamina full on land (off by default).
     InfiniteStaminaEverywhere = false,
-
-    -- Remove the game's deep-water effects (stamina drain + drowning).
-    -- Needed for floating with the swim animation; if you turn it off the mod
-    -- floats you a bit higher instead (no swim animation, but no drowning).
     RemoveDrowningEffects = true,
 
+    -- Screen shake --------------------------------------------------------------
+    StopDrownShake = true,          -- stop the game's BP_CS_Drown shake in water
+    StopAllShakesInWater = false,   -- stop every camera shake while in water
+
+    -- Animals ---------------------------------------------------------------------
+    AnimalsSurviveWater = true,
+
     TickMs = 20,
-    Debug = false,
+    -- Logs what the mod does in water (start/stop floating and why, diving,
+    -- shakes stopped, animals fixed) to UE4SS.log. Handy if something's off.
+    Debug = true,
 }
 
 local TAG = "[SmallandFloatSwim] "
@@ -84,12 +93,10 @@ local function clamp(v, lo, hi)
     return v
 end
 
--- ESLWaterSubmersionLevel (order taken from the game exe)
 local LEVEL_NONE, LEVEL_LOW, LEVEL_MEDIUM, LEVEL_FULL = 0, 1, 2, 3
 local LEVEL_NAMES = { [0] = "None", "Low", "Medium", "Full" }
-
--- EMovementMode
 local MOVE_FALLING, MOVE_FLYING = 3, 5
+local MODE_NAMES = { [0] = "None", "Walking", "NavWalking", "Falling", "Swimming", "Flying", "Custom" }
 
 ---------------------------------------------------------------------------
 -- Helpers
@@ -117,10 +124,10 @@ local function propType(obj, name)
     return found or nil
 end
 
-local function getPlayer()
-    local pawn
-    pcall(function() pawn = FindFirstOf("PlayerController").Pawn end)
-    if valid(pawn) then return pawn end
+local function getController()
+    local pc
+    pcall(function() pc = FindFirstOf("PlayerController") end)
+    if valid(pc) then return pc end
     return nil
 end
 
@@ -130,7 +137,6 @@ local function readNumber(obj, name)
     return nil
 end
 
--- KismetSystemLibrary for line traces (same way UE4SS's LineTraceMod does it)
 local KSL = nil
 local function kismet()
     if valid(KSL) then return KSL end
@@ -150,7 +156,6 @@ local function hitActorName(hit)
     return name
 end
 
--- Straight line trace (Visibility). Skips water actors. Returns hit Z or nil.
 local function traceGroundZ(pawn, from, to)
     local ksl = kismet()
     if not ksl then return nil end
@@ -162,9 +167,7 @@ local function traceGroundZ(pawn, from, to)
                 { R = 0, G = 0, B = 0, A = 0 }, { R = 0, G = 0, B = 0, A = 0 }, 0.0)
         end)
         if not ok or not wasHit then return nil end
-        local cname = hitActorName(hit)
-        if cname:find("Water", 1, true) then
-            -- went through the water surface: ignore that actor and try again
+        if hitActorName(hit):find("Water", 1, true) then
             local a
             pcall(function() a = hit.Actor:Get() end)
             if not valid(a) then return nil end
@@ -180,29 +183,61 @@ local function traceGroundZ(pawn, from, to)
 end
 
 ---------------------------------------------------------------------------
+-- Held keys (PlayerController:IsInputKeyDown)
+---------------------------------------------------------------------------
+
+local KeyStructs = {}
+local KeyCheckWorks = nil   -- nil = not tested yet
+local function keyDown(pc, keyName)
+    if not pc or KeyCheckWorks == false then return false end
+    local key = KeyStructs[keyName]
+    if not key then
+        local ok, k = pcall(function() return { KeyName = FName(keyName) } end)
+        if not ok then KeyCheckWorks = false; log("Held-key check unavailable; using toggle keys") return false end
+        key = k
+        KeyStructs[keyName] = key
+    end
+    local ok, down = pcall(function() return pc:IsInputKeyDown(key) end)
+    if not ok or type(down) ~= "boolean" then
+        if KeyCheckWorks == nil then
+            KeyCheckWorks = false
+            log("Held-key check unavailable (" .. tostring(down) .. "); using toggle keys")
+        end
+        return false
+    end
+    if KeyCheckWorks == nil then KeyCheckWorks = true; dbg("Held-key check works") end
+    return down
+end
+
+-- Fallback when held keys can't be read: press the dive key to toggle diving.
+local DiveToggle = false
+
+---------------------------------------------------------------------------
 -- Per-character state
 ---------------------------------------------------------------------------
 
 local S = {
     pawnAddr = nil,
-    comp = nil, cm = nil, attrs = nil,
+    comp = nil, cm = nil, attrs = nil, anim = nil,
     depthIsLevel = true,
     effectsRemoved = false,
     floating = false,
-    holdZ = nil,           -- height we float at
-    lineZ = nil,           -- height where we last crossed the Full/Medium line
-    origFlySpeed = nil,
-    halfHeight = 90.0,
-    radius = 30.0,
-    landTimer = 0,         -- grace after getting out
-    surfaced = false,      -- reached the surface since we started floating
+    holdZ = nil, lineZ = nil,
+    origFlySpeed = nil, origRootMotion = nil,
+    halfHeight = 90.0, radius = 30.0,
+    landTimer = 0,
+    surfaced = false,
+    diving = false,
+    lastMode = nil,
+    spaceWasDown = false,
 }
 
 local function setupForPawn(pawn)
     S.pawnAddr = addr(pawn)
-    S.comp, S.cm, S.attrs = nil, nil, nil
-    S.effectsRemoved, S.floating, S.holdZ, S.lineZ, S.origFlySpeed = false, false, nil, nil, nil
-    S.landTimer = 0
+    S.comp, S.cm, S.attrs, S.anim = nil, nil, nil, nil
+    S.effectsRemoved, S.floating, S.holdZ, S.lineZ = false, false, nil, nil
+    S.origFlySpeed, S.origRootMotion = nil, nil
+    S.landTimer, S.surfaced, S.diving, S.lastMode = 0, false, false, nil
 
     pcall(function() S.comp = pawn.WaterSubmersionComp end)
     pcall(function() S.cm = pawn.CharacterMovement end)
@@ -214,41 +249,45 @@ local function setupForPawn(pawn)
         S.halfHeight = pawn.CapsuleComponent:GetScaledCapsuleHalfHeight()
         S.radius = pawn.CapsuleComponent:GetScaledCapsuleRadius()
     end)
-
     if S.comp then
         local t = propType(S.comp, "CurrentDepth")
         S.depthIsLevel = (t == nil) or t == "EnumProperty" or t == "ByteProperty"
-        dbg("CurrentDepth type: " .. tostring(t))
     end
-
     log(("Player found. Water component: %s, movement: %s, stats: %s")
         :format(S.comp and "yes" or "NO", S.cm and "yes" or "NO", S.attrs and "yes" or "NO"))
+end
+
+local function animInstance(pawn)
+    if valid(S.anim) then return S.anim end
+    pcall(function() S.anim = pawn.Mesh:GetAnimInstance() end)
+    if not valid(S.anim) then S.anim = nil end
+    return S.anim
 end
 
 ---------------------------------------------------------------------------
 -- Water state
 ---------------------------------------------------------------------------
 
-local function waterLevel()
-    if not S.comp then return LEVEL_NONE end
-    local v = readNumber(S.comp, "CurrentDepth")
+local function waterLevelOf(comp, depthIsLevel)
+    local v = readNumber(comp, "CurrentDepth")
     if v == nil then return LEVEL_NONE end
-    if S.depthIsLevel then return math.floor(v + 0.5) end
-    local medium = readNumber(S.comp, "Depth_Medium") or 70
-    local full = readNumber(S.comp, "Depth_Max") or (medium * 2)
+    if depthIsLevel then return math.floor(v + 0.5) end
+    local medium = readNumber(comp, "Depth_Medium") or 70
+    local full = readNumber(comp, "Depth_Max") or (medium * 2)
     if v >= full then return LEVEL_FULL end
     if v >= medium then return LEVEL_MEDIUM end
     if v > 0 then return LEVEL_LOW end
     return LEVEL_NONE
 end
 
+local function waterLevel()
+    if not S.comp then return LEVEL_NONE end
+    return waterLevelOf(S.comp, S.depthIsLevel)
+end
+
 local function swimAnimMode()
     return Config.RemoveDrowningEffects and S.effectsRemoved
 end
-
----------------------------------------------------------------------------
--- Removing the drowning effects
----------------------------------------------------------------------------
 
 local function removeDrowningEffects()
     if S.effectsRemoved or not S.comp or not Config.RemoveDrowningEffects then return end
@@ -262,10 +301,6 @@ local function removeDrowningEffects()
     end
 end
 
----------------------------------------------------------------------------
--- Stamina
----------------------------------------------------------------------------
-
 local function refillEnergy()
     if not S.attrs then return end
     pcall(function()
@@ -275,6 +310,32 @@ local function refillEnergy()
         if e.CurrentValue < maxE then e.CurrentValue = maxE end
         if e.BaseValue < maxE then e.BaseValue = maxE end
     end)
+end
+
+---------------------------------------------------------------------------
+-- Screen shake
+---------------------------------------------------------------------------
+
+local DrownShake = nil
+local shakeLogged = false
+local function stopShakes(pc)
+    if not pc then return end
+    local cam
+    pcall(function() cam = pc.PlayerCameraManager end)
+    if not valid(cam) then return end
+    if Config.StopAllShakesInWater then
+        pcall(function() cam:StopAllCameraShakes(true) end)
+        return
+    end
+    if not Config.StopDrownShake then return end
+    if not valid(DrownShake) then
+        pcall(function()
+            DrownShake = StaticFindObject("/Game/Collections/Animations/Athletics/BP_CS_Drown.BP_CS_Drown_C")
+        end)
+        if not valid(DrownShake) then DrownShake = nil return end
+        if not shakeLogged then dbg("Found BP_CS_Drown shake; stopping it in water"); shakeLogged = true end
+    end
+    pcall(function() cam:StopAllInstancesOfCameraShake(DrownShake, true) end)
 end
 
 ---------------------------------------------------------------------------
@@ -293,15 +354,13 @@ local function setVerticalSpeed(vz)
     end)
 end
 
--- Gentle pull toward a height, with a small dead zone so you don't jitter.
 local function settleSpeed(target, z, maxDown, maxUp)
     local err = target - z
     if math.abs(err) < 3 then return 0 end
     return clamp(err * Config.SettleStrength, maxDown, maxUp)
 end
 
--- Direction the player is steering (unit X/Y), or nil if not steering.
-local function steerDirection(pawn)
+local function steerDirection()
     local dx, dy
     pcall(function()
         local a = S.cm:GetCurrentAcceleration()
@@ -314,10 +373,26 @@ local function steerDirection(pawn)
     return nil
 end
 
-local function startFloating()
+local function setRootMotionIgnored(pawn, ignore)
+    if not Config.IgnoreRootMotionInWater then return end
+    local anim = animInstance(pawn)
+    if not anim then return end
+    pcall(function()
+        if ignore then
+            if S.origRootMotion == nil then S.origRootMotion = anim.RootMotionMode end
+            if anim.RootMotionMode ~= 1 then anim.RootMotionMode = 1 end -- IgnoreRootMotion
+        elseif S.origRootMotion ~= nil then
+            anim.RootMotionMode = S.origRootMotion
+            S.origRootMotion = nil
+        end
+    end)
+end
+
+local function startFloating(pawn, why)
     S.floating = true
     S.holdZ = nil
     S.surfaced = false
+    S.diving = false
     pcall(function()
         S.origFlySpeed = S.origFlySpeed or S.cm.MaxFlySpeed
         local walk = S.cm.MaxWalkSpeed
@@ -325,37 +400,36 @@ local function startFloating()
             S.cm.MaxFlySpeed = walk * Config.SwimSpeedMultiplier
         end
     end)
+    setRootMotionIgnored(pawn, true)
     setMode(MOVE_FLYING)
-    dbg("Floating")
+    dbg("Floating (" .. tostring(why) .. ")")
 end
 
-local function stopFloating(why)
+local function stopFloating(pawn, why)
     S.floating = false
     S.holdZ = nil
     S.lineZ = nil
     S.surfaced = false
+    S.diving = false
+    DiveToggle = false
     if S.origFlySpeed then pcall(function() S.cm.MaxFlySpeed = S.origFlySpeed end) end
-    setMode(MOVE_FALLING) -- lands and switches to walking by itself
+    setRootMotionIgnored(pawn, false)
+    setMode(MOVE_FALLING)
     dbg("Back on foot (" .. tostring(why) .. ")")
 end
 
 ---------------------------------------------------------------------------
--- Shore check: is there ground we can step or climb onto?
--- Returns "walk" (bottom is right under our feet), "climb" (a bank ahead we
--- can get onto), or nil.
+-- Shore check
 ---------------------------------------------------------------------------
 
 local function shoreCheck(pawn, loc)
     local feetZ = loc.Z - S.halfHeight
-
-    -- 1) Bottom right under our feet (sloping beach): just walk.
     local below = traceGroundZ(pawn,
         { X = loc.X, Y = loc.Y, Z = loc.Z },
         { X = loc.X, Y = loc.Y, Z = feetZ - 15 })
     if below and below >= feetZ - 10 then return "walk" end
 
-    -- 2) A bank ahead in the direction we're steering.
-    local dx, dy = steerDirection(pawn)
+    local dx, dy = steerDirection()
     if not dx then return nil end
     local ahead = S.radius + Config.ShoreCheckDistance
     local ax, ay = loc.X + dx * ahead, loc.Y + dy * ahead
@@ -370,16 +444,21 @@ local function shoreCheck(pawn, loc)
 end
 
 ---------------------------------------------------------------------------
--- Floating
+-- Floating, diving, surfacing
 ---------------------------------------------------------------------------
 
 local climbTarget = nil
 
-local function updateFloat(pawn, level, dt)
+local function updateFloat(pawn, pc, level, dt)
     if S.landTimer > 0 then S.landTimer = S.landTimer - dt end
 
+    local diveHeld = keyDown(pc, Config.DiveKey) or DiveToggle
+    local upHeld = keyDown(pc, Config.SwimUpKey)
+    local upPressed = upHeld and not S.spaceWasDown
+    S.spaceWasDown = upHeld
+
     if not S.floating then
-        if level >= LEVEL_FULL and S.landTimer <= 0 then startFloating() end
+        if level >= LEVEL_FULL and S.landTimer <= 0 then startFloating(pawn, "deep water") end
         if not S.floating then return end
     end
 
@@ -388,71 +467,105 @@ local function updateFloat(pawn, level, dt)
     if not loc then return end
     local z = loc.Z
 
-    -- Climbing onto a bank: go up until our feet clear it, then walk off.
+    -- Notice if the game switched us out of flying (logged once per change).
+    local mode = readNumber(S.cm, "MovementMode")
+    if mode ~= S.lastMode then
+        if S.lastMode ~= nil and mode ~= MOVE_FLYING then
+            dbg("Game changed movement mode to " .. tostring(MODE_NAMES[mode] or mode) .. "; switching back")
+        end
+        S.lastMode = mode
+    end
+    if mode ~= nil and mode ~= MOVE_FLYING then setMode(MOVE_FLYING) end
+    setRootMotionIgnored(pawn, true)
+
+    -- Climbing onto a bank.
     if climbTarget then
-        if not steerDirection(pawn) then
-            climbTarget = nil        -- let go: back to floating
+        if not steerDirection() then
+            climbTarget = nil
         elseif z - S.halfHeight >= climbTarget + 5 then
             climbTarget = nil
             S.landTimer = Config.LandGrace
-            stopFloating("climbed out")
+            stopFloating(pawn, "climbed out")
             return
         else
-            setMode(MOVE_FLYING)
             setVerticalSpeed(Config.ClimbOutSpeed)
             return
         end
     end
 
-    -- Out of the water (or only ankle deep): walk.
     if level <= LEVEL_LOW then
         S.landTimer = Config.LandGrace
-        stopFloating("left water")
+        stopFloating(pawn, "left water")
         return
     end
 
-    -- Near the shore? Only once we're up at the surface, otherwise standing
-    -- on the bottom when we start floating would count as "touched bottom".
-    local shore, groundZ = nil, nil
-    if S.surfaced then shore, groundZ = shoreCheck(pawn, loc) end
-    if shore == "walk" then
-        S.landTimer = Config.LandGrace
-        stopFloating("touched bottom")
-        return
-    elseif shore == "climb" then
-        climbTarget = groundZ
-        setMode(MOVE_FLYING)
-        setVerticalSpeed(Config.ClimbOutSpeed)
+    local atSurface = S.surfaced and S.holdZ and math.abs(z - S.holdZ) < 30
+
+    -- Space at the surface: hop out.
+    if upPressed and atSurface and not diveHeld then
+        climbTarget = nil
+        S.landTimer = 0.4
+        stopFloating(pawn, "hop")
+        setVerticalSpeed(Config.HopSpeed)
         return
     end
 
-    -- The game can switch the mode back (e.g. after a hit); keep flying.
-    local mode = readNumber(S.cm, "MovementMode")
-    if mode ~= nil and mode ~= MOVE_FLYING then setMode(MOVE_FLYING) end
+    -- Diving.
+    if diveHeld then
+        if not S.diving then dbg("Diving"); S.diving = true end
+        setVerticalSpeed(-Config.DiveSpeed)
+        return
+    end
+    if S.diving and not (S.holdZ and z < S.holdZ - 30) then
+        dbg("Back at the surface")
+        S.diving = false
+    end
 
+    -- Swimming up from under water.
+    if upHeld and not atSurface then
+        if S.holdZ and z >= S.holdZ then
+            setVerticalSpeed(0)
+        else
+            setVerticalSpeed(Config.SwimUpSpeed)
+        end
+        return
+    end
+
+    -- Near the shore? Only when floating at the surface (not on the way up).
+    if atSurface and not S.diving then
+        local shore, groundZ = shoreCheck(pawn, loc)
+        if shore == "walk" then
+            S.landTimer = Config.LandGrace
+            stopFloating(pawn, "touched bottom")
+            return
+        elseif shore == "climb" then
+            dbg("Climbing out")
+            climbTarget = groundZ
+            setVerticalSpeed(Config.ClimbOutSpeed)
+            return
+        end
+    end
+
+    -- Float at the surface.
     local vz
     if swimAnimMode() then
-        -- Float with the head at the surface, just inside the "Full" line so the
-        -- game keeps playing the swim animation.
         if level >= LEVEL_FULL then
             if S.lineZ and S.lineZ > z and S.lineZ - z < 1000 then
                 S.holdZ = S.lineZ - Config.FloatBelowLine
             end
             if not S.holdZ then
-                vz = Config.RiseSpeed           -- don't know where the surface is yet: rise
+                vz = Config.RiseSpeed
             else
                 vz = settleSpeed(S.holdZ, z, -Config.RiseSpeed, Config.RiseSpeed)
             end
         else
-            -- Poked out of "Full": that's the water line. Settle back under it.
-            -- Only move the line up (waves can't drag it down step by step).
             if not S.lineZ or z > S.lineZ or not S.surfaced then S.lineZ = z end
             S.holdZ = S.lineZ - Config.FloatBelowLine
+            if not S.surfaced then dbg(("Reached the surface (line at Z %.0f)"):format(S.lineZ)) end
             S.surfaced = true
             vz = settleSpeed(S.holdZ, z, -Config.RiseSpeed, 0)
         end
     else
-        -- Drowning effects still on: float just above the "Full" line instead.
         if level >= LEVEL_FULL then
             vz = Config.RiseSpeed
         else
@@ -465,18 +578,98 @@ local function updateFloat(pawn, level, dt)
 end
 
 ---------------------------------------------------------------------------
+-- Animals: no dying in water
+---------------------------------------------------------------------------
+
+local AnimalDone = {}         -- comp address -> true
+local AnimalClassLogged = {}
+local DEADLY = { "Drown", "Kill", "Death", "Die", "Damage" }
+
+local function effectNames(arr)
+    local names = {}
+    pcall(function()
+        arr:ForEach(function(_, elem)
+            local e = elem:get()
+            local n = "?"
+            pcall(function() n = e.GameplayEffectClass:GetFName():ToString() end)
+            names[#names + 1] = n
+        end)
+    end)
+    return names
+end
+
+local function hasDeadly(names)
+    for _, n in ipairs(names) do
+        for _, w in ipairs(DEADLY) do
+            if n:find(w, 1, true) then return true end
+        end
+    end
+    return false
+end
+
+local function fixAnimals()
+    if not Config.AnimalsSurviveWater then return end
+    local comps
+    pcall(function() comps = FindAllOf("SLActorWaterSubmersionComp") end)
+    if not comps then return end
+    for _, comp in ipairs(comps) do
+        local a = addr(comp)
+        if a and not AnimalDone[a] and valid(comp) then
+            local owner
+            pcall(function() owner = comp:GetOwner() end)
+            if valid(owner) and addr(owner) ~= S.pawnAddr then
+                AnimalDone[a] = true
+                local cname = "?"
+                pcall(function() cname = owner:GetClass():GetFName():ToString() end)
+                -- Never count as "fully under" (or medium): no drowning state at all.
+                pcall(function() comp.Depth_Max = 1000000.0 end)
+                pcall(function() comp.Depth_Medium = 1000000.0 end)
+                local removed = {}
+                for _, listName in ipairs({ "WaterEffects_Low", "WaterEffects_Medium", "WaterEffects_Full" }) do
+                    local arr
+                    pcall(function() arr = comp[listName] end)
+                    if arr then
+                        local names = effectNames(arr)
+                        if listName == "WaterEffects_Full" or hasDeadly(names) then
+                            if #names > 0 and pcall(function() arr:Empty() end) then
+                                removed[#removed + 1] = listName:gsub("WaterEffects_", "") .. "[" .. table.concat(names, ",") .. "]"
+                            end
+                        end
+                    end
+                end
+                if not AnimalClassLogged[cname] then
+                    AnimalClassLogged[cname] = true
+                    dbg("Animal made water-safe: " .. cname ..
+                        (#removed > 0 and (" (removed " .. table.concat(removed, " ") .. ")") or ""))
+                end
+            end
+        end
+    end
+end
+
+---------------------------------------------------------------------------
 -- Main loop
 ---------------------------------------------------------------------------
 
 local lastLevel = -1
+local animalTimer = 0
 
 local function tick()
-    local pawn = getPlayer()
-    if not pawn then return end
+    local dt = Config.TickMs / 1000
+    local pc = getController()
+    local pawn
+    if pc then pcall(function() pawn = pc.Pawn end) end
+    if not valid(pawn) then return end
     if addr(pawn) ~= S.pawnAddr then setupForPawn(pawn) end
     if not Config.Enabled then return end
 
     removeDrowningEffects()
+
+    animalTimer = animalTimer - dt
+    if animalTimer <= 0 then
+        animalTimer = 1.0
+        pcall(fixAnimals)
+    end
 
     local level = waterLevel()
     if level ~= lastLevel then
@@ -484,9 +677,10 @@ local function tick()
         lastLevel = level
     end
 
-    if Config.Float and S.cm then updateFloat(pawn, level, Config.TickMs / 1000) end
+    if Config.Float and S.cm then updateFloat(pawn, pc, level, dt) end
 
     local inWater = level >= LEVEL_LOW or S.floating
+    if inWater then stopShakes(pc) end
     if Config.InfiniteStaminaEverywhere or (inWater and Config.InfiniteStaminaInWater) then
         refillEnergy()
     end
@@ -495,7 +689,7 @@ end
 LoopInGameThreadWithDelay(Config.TickMs, function()
     local ok, err = pcall(tick)
     if not ok then dbg("tick error: " .. tostring(err)) end
-    return false -- keep looping
+    return false
 end)
 
 ---------------------------------------------------------------------------
@@ -505,67 +699,75 @@ end)
 RegisterKeyBind(Key.F9, function()
     ExecuteInGameThread(function()
         Config.Enabled = not Config.Enabled
-        if not Config.Enabled and S.floating and S.cm then stopFloating("mod off") end
+        if not Config.Enabled and S.floating and S.cm then
+            local pc = getController()
+            local pawn
+            if pc then pcall(function() pawn = pc.Pawn end) end
+            stopFloating(pawn, "mod off")
+        end
         log("Mod " .. (Config.Enabled and "ON" or "OFF"))
     end)
 end)
 
--- Space while floating: hop up out of the water.
-RegisterKeyBind(Key.SPACE, function()
+-- Fallbacks if held keys can't be read: Left Ctrl toggles diving, Space hops.
+pcall(RegisterKeyBind, Key.LEFT_CONTROL or Key.CONTROL, function()
     ExecuteInGameThread(function()
-        if not Config.Enabled or not S.floating or not S.cm then return end
+        if KeyCheckWorks == false and S.floating then
+            DiveToggle = not DiveToggle
+            dbg("Dive toggle " .. (DiveToggle and "on" or "off"))
+        end
+    end)
+end)
+pcall(RegisterKeyBind, Key.SPACE, function()
+    ExecuteInGameThread(function()
+        if KeyCheckWorks ~= false or not Config.Enabled or not S.floating or not S.cm then return end
+        local pc = getController()
+        local pawn
+        if pc then pcall(function() pawn = pc.Pawn end) end
         climbTarget = nil
         S.landTimer = 0.4
-        stopFloating("hop")
+        stopFloating(pawn, "hop")
         setVerticalSpeed(Config.HopSpeed)
     end)
 end)
 
 RegisterKeyBind(Key.W, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
     ExecuteInGameThread(function()
-        local pawn = getPlayer()
-        if not pawn then log("Report: no player found") return end
+        local pc = getController()
+        local pawn
+        if pc then pcall(function() pawn = pc.Pawn end) end
+        if not valid(pawn) then log("Report: no player found") return end
         if addr(pawn) ~= S.pawnAddr then setupForPawn(pawn) end
-        log("===== water report =====")
-        log("Character: " .. tostring(pawn:GetClass():GetFName():ToString()))
+        log("===== water report (v5) =====")
         local loc
         pcall(function() loc = pawn:K2_GetActorLocation() end)
-        if loc then log(("  Location Z = %.1f, capsule half height = %.1f, radius = %.1f"):format(loc.Z, S.halfHeight, S.radius)) end
+        if loc then log(("  Location Z = %.1f, half height = %.1f, radius = %.1f"):format(loc.Z, S.halfHeight, S.radius)) end
         if S.comp then
-            log("  CurrentDepth type: " .. tostring(propType(S.comp, "CurrentDepth")))
-            for _, n in ipairs({ "CurrentDepth", "Depth_Medium", "Depth_Max",
-                                 "TraceStartZLocationOffset", "TraceEndZLocationOffset" }) do
+            for _, n in ipairs({ "CurrentDepth", "Depth_Medium", "Depth_Max" }) do
                 log(("  %s = %s"):format(n, tostring(readNumber(S.comp, n))))
             end
             pcall(function() log("  WaterEffects_Full entries: " .. tostring(#S.comp.WaterEffects_Full)) end)
-        else
-            log("  No WaterSubmersionComp on the character!")
         end
         if S.cm then
-            for _, n in ipairs({ "MovementMode", "MaxWalkSpeed", "MaxFlySpeed" }) do
-                log(("  %s = %s"):format(n, tostring(readNumber(S.cm, n))))
-            end
-            local dx, dy = steerDirection(pawn)
-            log("  steering = " .. (dx and ("%.2f, %.2f"):format(dx, dy) or "none"))
+            local m = readNumber(S.cm, "MovementMode")
+            log("  MovementMode = " .. tostring(MODE_NAMES[m] or m))
+            pcall(function() log(("  Velocity Z = %.1f"):format(S.cm.Velocity.Z)) end)
         end
-        if S.attrs then
-            pcall(function()
-                log(("  Energy = %s / %s"):format(tostring(S.attrs.Energy.CurrentValue),
-                                                  tostring(S.attrs.MaxEnergy.CurrentValue)))
-            end)
-        end
-        log("  line trace available = " .. tostring(kismet() ~= nil))
+        local anim = animInstance(pawn)
+        if anim then pcall(function() log("  Anim RootMotionMode = " .. tostring(anim.RootMotionMode)) end) end
+        log("  held keys work = " .. tostring(KeyCheckWorks) .. ", dive held = " .. tostring(keyDown(pc, Config.DiveKey)))
+        log("  drown shake class found = " .. tostring(DrownShake ~= nil))
         if loc then
             local shore, gz = shoreCheck(pawn, loc)
             log("  shore check = " .. tostring(shore) .. (gz and (" (ground Z %.1f)"):format(gz) or ""))
-            local below = traceGroundZ(pawn, { X = loc.X, Y = loc.Y, Z = loc.Z },
-                                             { X = loc.X, Y = loc.Y, Z = loc.Z - 5000 })
-            log("  ground below Z = " .. tostring(below))
         end
-        log(("  floating = %s, holdZ = %s, lineZ = %s, climbing = %s")
-            :format(tostring(S.floating), tostring(S.holdZ), tostring(S.lineZ), tostring(climbTarget)) .. ", surfaced = " .. tostring(S.surfaced))
+        log(("  floating = %s, surfaced = %s, diving = %s, holdZ = %s, lineZ = %s")
+            :format(tostring(S.floating), tostring(S.surfaced), tostring(S.diving), tostring(S.holdZ), tostring(S.lineZ)))
+        local n = 0
+        for _ in pairs(AnimalDone) do n = n + 1 end
+        log("  animals made water-safe so far: " .. n)
         log("===== end of report =====")
     end)
 end)
 
-log("Loaded v4. F9 = on/off, Space = hop out, Ctrl+Shift+W = water report in UE4SS.log")
+log("Loaded v5. Hold Left Ctrl = dive, hold Space = swim up / hop out, F9 = on/off, Ctrl+Shift+W = report")
