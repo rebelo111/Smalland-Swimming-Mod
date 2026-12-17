@@ -1,4 +1,4 @@
-SmallandFloatSwim v5 - a UE4SS Lua mod for Smalland: Survive the Wilds
+SmallandFloatSwim v5.1 - a UE4SS Lua mod for Smalland: Survive the Wilds
 =====================================================================
 
 WHAT IT DOES
@@ -7,6 +7,8 @@ WHAT IT DOES
   * Diving: hold Left Ctrl to dive, hold Space to swim up. Let go and you
     float back up to the surface.
   * No drowning, no stamina drain, unlimited stamina in water.
+  * Stamina regen works again after you leave the water: any water effect
+    the game left behind (they block regen) is cleaned up.
   * No screen shake in water (the game's drowning camera shake is stopped).
   * Animals don't die in water any more.
   * Getting out: swim into the shore. On a sloping beach you walk out as soon
@@ -24,7 +26,7 @@ INSTALL (assuming UE4SS is already set up in your game)
        \SteamLibrary\steamapps\common\SMALLAND\SMALLAND\Binaries\Win64\ue4ss\Mods
   2. It contains enabled.txt, so UE4SS starts it automatically.
   3. Start the game. UE4SS.log should show:
-       [SmallandFloatSwim] Loaded v5. ...
+       [SmallandFloatSwim] Loaded v5.1. ...
 
 SETTINGS (top of Scripts\main.lua)
   DiveKey / SwimUpKey     keys for diving / swimming up (Unreal key names,
@@ -42,6 +44,8 @@ SETTINGS (top of Scripts\main.lua)
   AnimalsSurviveWater     animals don't die in water
   ClimbOutSpeed, MaxClimbHeight, ShoreCheckDistance, HopSpeed   getting out
   InfiniteStaminaEverywhere   true = unlimited stamina on land too
+  CleanUpLeftoverWaterEffects remove leftover water effects after you get out
+                          (fixes stamina not regenerating)
   Debug                   logs what the mod does in water to UE4SS.log
 
 HOW IT WORKS (from the game files)

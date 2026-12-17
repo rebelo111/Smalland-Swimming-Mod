@@ -60,6 +60,9 @@ local Config = {
     InfiniteStaminaInWater = true,
     InfiniteStaminaEverywhere = false,
     RemoveDrowningEffects = true,
+    -- Once you're out of the water, remove any water effects the game left on
+    -- you (they block stamina regen: "Character.Status.StaminaRegenBlocked").
+    CleanUpLeftoverWaterEffects = true,
 
     -- Screen shake --------------------------------------------------------------
     StopDrownShake = true,          -- stop the game's BP_CS_Drown shake in water
@@ -310,6 +313,66 @@ local function refillEnergy()
         if e.CurrentValue < maxE then e.CurrentValue = maxE end
         if e.BaseValue < maxE then e.BaseValue = maxE end
     end)
+end
+
+---------------------------------------------------------------------------
+-- Leftover water effects (stamina regen fix)
+-- GE_Water_Medium and GE_Water_Full add Character.Status.StaminaRegenBlocked.
+-- With the level flipping Medium/Full at the surface, a copy can get left on
+-- you after you leave the water, and then stamina never regenerates.
+---------------------------------------------------------------------------
+
+local WATER_GE_PATHS = {
+    "/Game/AbilitySystem/Effects/Water/GE_Water_Medium.GE_Water_Medium_C",
+    "/Game/AbilitySystem/Effects/Water/GE_Water_Full.GE_Water_Full_C",
+    "/Game/AbilitySystem/Effects/Water/GE_Drown_StaminaDrain.GE_Drown_StaminaDrain_C",
+    "/Game/AbilitySystem/Effects/Water/GE_TryApplyDrowning.GE_TryApplyDrowning_C",
+    "/Game/AbilitySystem/Effects/Water/GE_Drowning.GE_Drowning_C",
+}
+local REGEN_GE_PATH = "/Game/AbilitySystem/CharStats/GE_CharStats_StaminaRegeneration.GE_CharStats_StaminaRegeneration_C"
+local GEClassCache = {}
+local function geClass(path)
+    local c = GEClassCache[path]
+    if valid(c) then return c end
+    pcall(function() c = StaticFindObject(path) end)
+    if valid(c) then GEClassCache[path] = c return c end
+    return nil
+end
+
+local ASLib = nil
+local function abilitySystem(pawn)
+    if not valid(ASLib) then
+        pcall(function() ASLib = StaticFindObject("/Script/GameplayAbilities.Default__AbilitySystemBlueprintLibrary") end)
+    end
+    if not valid(ASLib) then return nil end
+    local asc
+    pcall(function() asc = ASLib:GetAbilitySystemComponent(pawn) end)
+    if valid(asc) then return asc end
+    return nil
+end
+
+local function effectCount(asc, cls)
+    local n = nil
+    pcall(function() n = asc:GetGameplayEffectCount(cls, nil, false) end)
+    return n
+end
+
+local function shortName(path) return path:match("%.([%w_]+)$") or path end
+
+local function cleanUpLeftovers(pawn)
+    local asc = abilitySystem(pawn)
+    if not asc then return end
+    for _, path in ipairs(WATER_GE_PATHS) do
+        local cls = geClass(path)
+        if cls then
+            local n = effectCount(asc, cls)
+            if n and n > 0 then
+                local ok = pcall(function() asc:RemoveActiveGameplayEffectBySourceEffect(cls, nil, -1) end)
+                log(("Removed leftover %s x%d after leaving the water%s (it blocks stamina regen)")
+                    :format(shortName(path), n, ok and "" or " - FAILED"))
+            end
+        end
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -653,6 +716,8 @@ end
 
 local lastLevel = -1
 local animalTimer = 0
+local dryTime = 0
+local cleanupTimer = 0
 
 local function tick()
     local dt = Config.TickMs / 1000
@@ -681,6 +746,18 @@ local function tick()
 
     local inWater = level >= LEVEL_LOW or S.floating
     if inWater then stopShakes(pc) end
+
+    -- Out of the water (or ankle deep) for a second: clear leftover water effects.
+    if level <= LEVEL_LOW and not S.floating then
+        dryTime = dryTime + dt
+        cleanupTimer = cleanupTimer - dt
+        if Config.CleanUpLeftoverWaterEffects and dryTime >= 1.0 and cleanupTimer <= 0 then
+            cleanupTimer = 1.0
+            cleanUpLeftovers(pawn)
+        end
+    else
+        dryTime = 0
+    end
     if Config.InfiniteStaminaEverywhere or (inWater and Config.InfiniteStaminaInWater) then
         refillEnergy()
     end
@@ -738,7 +815,7 @@ RegisterKeyBind(Key.W, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
         if pc then pcall(function() pawn = pc.Pawn end) end
         if not valid(pawn) then log("Report: no player found") return end
         if addr(pawn) ~= S.pawnAddr then setupForPawn(pawn) end
-        log("===== water report (v5) =====")
+        log("===== water report (v5.1) =====")
         local loc
         pcall(function() loc = pawn:K2_GetActorLocation() end)
         if loc then log(("  Location Z = %.1f, half height = %.1f, radius = %.1f"):format(loc.Z, S.halfHeight, S.radius)) end
@@ -757,6 +834,16 @@ RegisterKeyBind(Key.W, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
         if anim then pcall(function() log("  Anim RootMotionMode = " .. tostring(anim.RootMotionMode)) end) end
         log("  held keys work = " .. tostring(KeyCheckWorks) .. ", dive held = " .. tostring(keyDown(pc, Config.DiveKey)))
         log("  drown shake class found = " .. tostring(DrownShake ~= nil))
+        local asc = abilitySystem(pawn)
+        log("  ability system found = " .. tostring(asc ~= nil))
+        if asc then
+            for _, path in ipairs(WATER_GE_PATHS) do
+                local cls = geClass(path)
+                log(("  active %s = %s"):format(shortName(path), cls and tostring(effectCount(asc, cls)) or "(class not loaded)"))
+            end
+            local regen = geClass(REGEN_GE_PATH)
+            log("  active stamina regen effect = " .. (regen and tostring(effectCount(asc, regen)) or "(class not loaded)"))
+        end
         if loc then
             local shore, gz = shoreCheck(pawn, loc)
             log("  shore check = " .. tostring(shore) .. (gz and (" (ground Z %.1f)"):format(gz) or ""))
@@ -770,4 +857,4 @@ RegisterKeyBind(Key.W, { ModifierKey.CONTROL, ModifierKey.SHIFT }, function()
     end)
 end)
 
-log("Loaded v5. Hold Left Ctrl = dive, hold Space = swim up / hop out, F9 = on/off, Ctrl+Shift+W = report")
+log("Loaded v5.1. Hold Left Ctrl = dive, hold Space = swim up / hop out, F9 = on/off, Ctrl+Shift+W = report")
